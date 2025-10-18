@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Archivos de entorno y secretos
+.env
+firebase-credentials.json
+
+# Modelos de IA
+*.pt
+
+# Archivos del sistema operativo
+.DS_Store

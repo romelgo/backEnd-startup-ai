@@ -1,0 +1,27 @@
+# FastAPI and server
+fastapi==0.109.0
+uvicorn[standard]==0.27.0
+python-multipart==0.0.6
+websockets==12.0
+
+# YOLO v11 and Computer Vision
+ultralytics>=8.3.0
+opencv-python>=4.9.0.80
+opencv-contrib-python>=4.9.0.80
+numpy>=1.26.3
+pillow>=10.2.0
+
+# Object Tracking
+supervision==0.18.0
+
+# YouTube stream processing
+yt-dlp==2024.3.10
+pafy==0.5.5
+
+# Utilities
+python-dotenv==1.0.0
+pydantic==2.5.3
+pydantic-settings==2.1.0
+
+# Async support
+aiofiles==23.2.1
