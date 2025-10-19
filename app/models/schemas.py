@@ -60,3 +60,33 @@ class SystemStats(BaseModel):
     total_detections: int
     fps_average: float
     uptime_seconds: float
+
+
+class ClipResponse(BaseModel):
+    """Clip response model"""
+    id: str
+    camera_id: str
+    track_id: int
+    detection_type: str
+    confidence: float
+    duration: float
+    severity: str
+    download_url: str
+    filename: str
+    timestamp: str
+    viewed: bool = False
+
+
+class AlertResponse(BaseModel):
+    """Alert response model"""
+    id: str
+    camera_id: str
+    camera_name: str
+    zone: str
+    detection_type: str
+    track_id: int
+    confidence: float
+    severity: str
+    status: str
+    timestamp: str
+    metadata: dict = {}

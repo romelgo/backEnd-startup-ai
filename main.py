@@ -70,6 +70,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Include routers
+from app.routes import clips
+app.include_router(clips.router)
+
 
 # WebSocket connection manager
 class ConnectionManager:

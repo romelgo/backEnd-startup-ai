@@ -14,6 +14,7 @@ import numpy as np
 from app.config import settings
 from app.models.schemas import CameraInfo, Detection, DetectionResult
 from app.services.detection_service import DetectionService
+from app.services.clip_recorder import ClipRecorder
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,25 @@ class Camera:
         
         self.subscribers: List[Callable] = []
         self.task: Optional[asyncio.Task] = None
+        
+        # Clip recorder
+        self.clip_recorder = ClipRecorder(
+            camera_id=camera_id,
+            camera_name=name,
+            zone=zone,
+            buffer_seconds=5,
+            clip_duration=10,
+            fps=15
+        )
+        
+        # Track last seen tracks for recording management
+        self.last_seen_tracks: Dict[int, datetime] = {}
+        
+        # Track history for maintaining trajectory
+        self.track_history: Dict[int, List[Dict]] = {}  # track_id -> list of positions
+        
+        # Maximum time to keep track alive after last detection (should be > clip_duration)
+        self.track_timeout = 15  # seconds
     
     def get_youtube_stream_url(self) -> Optional[str]:
         """Extract direct stream URL from YouTube"""
@@ -130,11 +150,18 @@ class Camera:
                 frame = cv2.resize(frame, (1280, 720))
                 
                 self.current_frame = frame
+                current_time = datetime.now()
+                
+                # Add frame to clip recorder buffer
+                self.clip_recorder.add_frame(frame, current_time)
                 
                 # Run detection and tracking
                 detections, annotated_frame = self.detection_service.detect_and_track(frame)
                 
                 self.current_detections = detections
+                
+                # Handle clip recording for detections
+                await self._handle_clip_recording(detections, annotated_frame, current_time)
                 
                 # Encode frame for streaming
                 _, buffer = cv2.imencode('.jpg', annotated_frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
@@ -155,8 +182,85 @@ class Camera:
         
         except asyncio.CancelledError:
             logger.info(f"Camera {self.id} processing cancelled")
+            await self.clip_recorder.cleanup()
         except Exception as e:
             logger.error(f"Error in camera {self.id} processing: {e}")
+            await self.clip_recorder.cleanup()
+    
+    async def _handle_clip_recording(self, detections: List[Detection], frame: np.ndarray, current_time: datetime):
+        """Handle clip recording for detected objects with improved trajectory tracking"""
+        # Get currently active track IDs
+        active_tracks = [det.track_id for det in detections]
+        
+        # Start recording for new detections and update track history
+        for detection in detections:
+            track_id = detection.track_id
+            
+            # Initialize track history if new
+            if track_id not in self.track_history:
+                self.track_history[track_id] = []
+            
+            # Add current position to track history
+            self.track_history[track_id].append({
+                'timestamp': current_time,
+                'bbox': {
+                    'x': detection.bbox.x,
+                    'y': detection.bbox.y,
+                    'width': detection.bbox.width,
+                    'height': detection.bbox.height
+                },
+                'confidence': detection.confidence
+            })
+            
+            # Keep only last 300 positions (10 seconds at 30fps)
+            if len(self.track_history[track_id]) > 300:
+                self.track_history[track_id] = self.track_history[track_id][-300:]
+            
+            # Check if this is a new track
+            if track_id not in self.last_seen_tracks:
+                logger.info(f"New track detected: {track_id} ({detection.class_name})")
+                # Start recording for this track
+                await self.clip_recorder.start_recording(
+                    track_id=track_id,
+                    detection_type=detection.class_name,
+                    confidence=detection.confidence,
+                    bbox={
+                        'x': detection.bbox.x,
+                        'y': detection.bbox.y,
+                        'width': detection.bbox.width,
+                        'height': detection.bbox.height
+                    }
+                )
+            
+            # Update last seen time
+            self.last_seen_tracks[track_id] = current_time
+        
+        # Get all tracks that should still be recording (including recently lost ones)
+        # This includes tracks that are currently visible AND tracks that were recently visible
+        all_recording_tracks = set(active_tracks)
+        
+        # Add tracks that were seen recently (within clip duration)
+        for track_id, last_seen in self.last_seen_tracks.items():
+            time_since_last_seen = (current_time - last_seen).total_seconds()
+            if time_since_last_seen <= self.clip_recorder.clip_duration:
+                all_recording_tracks.add(track_id)
+        
+        # Update recordings with current frame for ALL active recording tracks
+        # This ensures we capture the full trajectory even if object temporarily leaves frame
+        await self.clip_recorder.update_recordings(frame, list(all_recording_tracks))
+        
+        # Clean up old tracks (not seen for track_timeout seconds)
+        tracks_to_remove = []
+        for track_id, last_seen in self.last_seen_tracks.items():
+            time_since_last_seen = (current_time - last_seen).total_seconds()
+            if time_since_last_seen > self.track_timeout:
+                tracks_to_remove.append(track_id)
+                logger.info(f"Removing old track: {track_id} (not seen for {time_since_last_seen:.1f}s)")
+        
+        for track_id in tracks_to_remove:
+            del self.last_seen_tracks[track_id]
+            if track_id in self.track_history:
+                del self.track_history[track_id]
     
     async def _notify_subscribers(self):
         """Notify all subscribers of new detections"""
